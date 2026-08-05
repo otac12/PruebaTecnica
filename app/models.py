@@ -47,6 +47,7 @@ class ExtraccionRequest(BaseModel):
 
 class ExtraccionResponse(BaseModel):
     id: int
+    cliente: Optional[str] = None
     proveedor_ia: str
     estado: EstadoExtraccion
     razones: list[str] = Field(default_factory=list)
@@ -64,6 +65,7 @@ class ExtraccionResponse(BaseModel):
     def from_row(cls, row: dict) -> "ExtraccionResponse":
         return cls(
             id=row["id"],
+            cliente=row.get("cliente"),
             proveedor_ia=row["proveedor_ia"],
             estado=row["estado"],
             razones=row["razones"],
@@ -141,3 +143,25 @@ class PromptInfo(BaseModel):
     version: str
     origen: str  # "archivo" | "personalizado"
     contenido: str
+
+
+class ClienteRequest(BaseModel):
+    cliente: str
+
+    @field_validator("cliente")
+    @classmethod
+    def cliente_no_vacio(cls, v):
+        if not v or not v.strip():
+            raise ValueError("cliente no puede estar vacío")
+        return v.strip()
+
+
+class ClienteCreado(BaseModel):
+    cliente: str
+    api_key: str
+
+
+class ClienteInfo(BaseModel):
+    cliente: str
+    creado_en: str
+    activo: bool

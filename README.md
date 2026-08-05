@@ -76,15 +76,51 @@ Si el formato no se reconoce, el endpoint responde `400` pidiendo que mandes
 | `LLM_MAX_TOKENS` | No (default 1024) | Tope de tokens de salida por defecto (override por request con `max_tokens`). |
 | `LLM_TEMPERATURE` | No (default 0) | Temperatura por defecto (override por request con `temperature`). |
 
+## Autenticación de clientes (protege el gasto en IA)
+
+`/extract`, `/extractions` y `/benchmark` **no están abiertos**: cualquiera que
+los llame sin autenticarse puede generar costo real de IA sin que quede rastro
+de quién fue. Hay dos niveles de auth, con propósitos distintos:
+
+- **`X-Client-Key`** — para `/extract` y `/extractions`. Un cliente de negocio
+  (una app, un equipo, lo que sea) recibe una key vía `POST /clients` (admin) y
+  la manda en cada request. Cada extracción queda atribuida a ese cliente
+  (`cliente` en la respuesta), y `GET /extractions` solo muestra las extracciones
+  **del cliente que llama** (aislamiento básico, no ve las de otros).
+- **`X-Admin-Token`** — para `/credentials`, `/prompts`, `/clients` y `/benchmark`.
+  Es quien administra el servicio, no quien lo consume.
+
+```bash
+# Crear un cliente (requiere admin) — la key solo se muestra esta vez
+curl -X POST http://localhost:8000/clients \
+  -H "X-Admin-Token: <tu ADMIN_TOKEN>" -H "Content-Type: application/json" \
+  -d '{"cliente": "cfe-recibos-app"}'
+# {"cliente":"cfe-recibos-app","api_key":"ck_..."}
+
+curl -X POST http://localhost:8000/extract \
+  -H "X-Client-Key: ck_..." \
+  -F "file=@recibo.png;type=image/png" -F "provider=openai"
+
+# Revocar (ej. si se filtró la key)
+curl -X DELETE http://localhost:8000/clients/cfe-recibos-app -H "X-Admin-Token: <tu ADMIN_TOKEN>"
+```
+
+Igual que las credenciales de proveedor, la key de cliente **no se guarda en
+claro** — se persiste su hash SHA-256; si se pierde, no hay forma de recuperarla,
+solo de revocarla y crear una nueva.
+
 ## Endpoints
 
-- `POST /extract` — multipart/form-data con **uno** de `file` (archivo) o `url` (string),
+- `POST /extract` (requiere `X-Client-Key`) — multipart/form-data con **uno** de `file` (archivo) o `url` (string),
   más `provider` (`anthropic`/`openai`/`google`, default `anthropic`) y, opcionales:
   `prompt_version` (`v1`/`v2`/`v3`/cualquier versión personalizada), `model` (override del
   modelo específico del proveedor, ej. `gpt-4o-mini`), `max_tokens` y `temperature`.
   Devuelve el JSON estructurado, el estado (`ok`/`revisar`/`error`), qué modelo/tokens/
   temperatura se usó, tokens consumidos, costo estimado y tiempo.
-- `GET /extractions` — lista todo lo procesado con su estado y los parámetros usados.
+- `GET /extractions` (requiere `X-Client-Key`) — lista lo procesado **por ese cliente**,
+  con su estado y los parámetros usados.
+- `POST /clients` / `GET /clients` / `DELETE /clients/{cliente}` (requieren
+  `X-Admin-Token`) — crear, listar y revocar clientes de negocio (ver arriba).
 - `POST /credentials` / `GET /credentials` — configurar y consultar credenciales (ver arriba).
 - `GET /prompts` — lista todas las versiones de prompt disponibles (de archivo y
   personalizadas), con su contenido completo.
@@ -95,7 +131,7 @@ Si el formato no se reconoce, el endpoint responde `400` pidiendo que mandes
   no exista como archivo.
 - `DELETE /prompts/{version}` (requiere `X-Admin-Token`) — borra el override y revierte
   al contenido del archivo (si existe uno con ese nombre).
-- `POST /benchmark` — body opcional:
+- `POST /benchmark` (requiere `X-Admin-Token`) — body opcional:
   ```json
   {"providers": ["openai"], "prompt_version": "v3", "max_tokens": 300, "temperature": 0,
    "modelos": {"openai": "gpt-4o-mini"}}
@@ -116,6 +152,7 @@ curl -X POST http://localhost:8000/prompts \
   -d '{"version": "v3", "contenido": "Tu instrucción nueva aquí..."}'
 
 curl http://localhost:8000/extract \
+  -H "X-Client-Key: ck_..." \
   -F "file=@recibo.png;type=image/png" \
   -F "provider=openai" -F "prompt_version=v3" \
   -F "model=gpt-4o-mini" -F "max_tokens=300" -F "temperature=0"
@@ -125,6 +162,7 @@ Ejemplo de extracción real:
 
 ```bash
 curl -X POST http://localhost:8000/extract \
+  -H "X-Client-Key: ck_..." \
   -F "file=@recibo.png;type=image/png" \
   -F "provider=openai"
 ```
@@ -193,12 +231,11 @@ quedan listos para correr en cuanto haya credencial.
   `file`, pero no se validó extensivamente con PDFs de más de una página — el tiempo
   se priorizó en validación, seguridad de credenciales y la comparación entre
   proveedores, que es lo que pide el corazón de la rúbrica.
-- **Autenticación de `/extract` y `/extractions`**: solo `/credentials` está protegido
-  con `ADMIN_TOKEN`. En producción real, los endpoints de negocio también necesitarían
-  autenticación/autorización por cliente.
-- **Rate limiting / cuotas por costo**: no hay control de cuántos documentos puede
-  mandar un cliente ni límite de gasto en IA — importante antes de exponerlo fuera
-  de un entorno controlado.
+- **Rate limiting / cuotas por costo**: `/extract` y `/extractions` ya requieren una
+  `X-Client-Key` válida (ver más abajo) y cada extracción queda atribuida a un
+  cliente, pero **no hay límite** de cuántos documentos puede mandar ese cliente por
+  minuto/día ni un tope de gasto en IA — solo sabes cuánto gastó *después*, no lo
+  puedes frenar *antes*. Importante antes de exponerlo fuera de un entorno controlado.
 - **Procesamiento asíncrono / cola**: `/extract` procesa síncronamente un documento a
   la vez; para 10,000+ documentos al mes hace falta una cola con workers (ver
   `DEFINICION_DE_DONE.md`), no lo implementé en el take-home por alcance de tiempo.

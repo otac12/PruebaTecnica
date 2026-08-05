@@ -13,19 +13,28 @@ esta lista.
 - [x] Manejo de errores/timeouts del proveedor de IA (reintentos acotados, nunca
       tumba el lote completo).
 - [x] Credenciales cifradas en reposo, nunca en `.env` ni expuestas por la API.
-- [x] 19+ pruebas automatizadas (lógica pura + conectividad real gateada por credencial).
+- [x] Autenticación de `/extract`/`/extractions` con `X-Client-Key` por cliente
+      (key hasheada, no reversible; revocable vía `DELETE /clients/{cliente}`);
+      cada extracción queda atribuida a un cliente y `GET /extractions` aísla
+      lo que ve cada uno. `/benchmark` protegido con `ADMIN_TOKEN` (herramienta
+      operativa, no de cara al cliente).
+- [x] 60+ pruebas automatizadas (lógica pura + conectividad real gateada por credencial).
 - [x] Script de verificación de entorno (`check_setup.py`) y `GET /health`.
 - [x] README honesto sobre límites.
 
 ## Lo que FALTA para producción real
 
 ### Seguridad y acceso
-- [ ] Autenticación/autorización en `/extract` y `/extractions` (hoy solo
-      `/credentials` está protegido con `ADMIN_TOKEN`).
+- [ ] Rate limiting y cuotas de gasto por cliente: hoy la auth existe y cada
+      extracción queda atribuida a un cliente (trazable), pero nada le impide a
+      un cliente autenticado mandar 10,000 documentos en un minuto — falta un
+      límite de requests/tiempo y un tope de gasto en IA configurable por cliente.
 - [ ] `APP_MASTER_KEY` en un gestor de secretos real (AWS KMS/Secrets Manager,
       Vault) en vez de variable de entorno — y proceso de rotación de la key.
-- [ ] Rate limiting y cuotas por cliente/API key para evitar abuso y controlar gasto.
-- [ ] Auditoría: quién configuró/rotó qué credencial y cuándo.
+- [ ] Auditoría: quién configuró/rotó qué credencial y cuándo, y quién creó/revocó
+      cada cliente (hoy queda `creado_en`, pero no un log de auditoría completo).
+- [ ] Rotación de `X-Client-Key`: hoy revocar = crear una nueva desde cero, no hay
+      un flujo de "rotar sin downtime" (dos keys válidas durante la transición).
 
 ### Escala y confiabilidad
 - [ ] Cola de trabajo (SQS/RabbitMQ/Celery) en vez de procesamiento síncrono —

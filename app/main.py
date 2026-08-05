@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.db import init_db
-from app.routers import benchmark, credentials, extract, extractions, health, prompts
+from app.routers import benchmark, clients, credentials, extract, extractions, health, prompts
 
 
 @asynccontextmanager
@@ -21,6 +21,7 @@ app = FastAPI(
 )
 
 app.include_router(credentials.router)
+app.include_router(clients.router)
 app.include_router(extract.router)
 app.include_router(extractions.router)
 app.include_router(benchmark.router)

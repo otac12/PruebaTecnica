@@ -1,5 +1,16 @@
 from app.services import benchmark_service
-from tests.conftest import set_provider_credential_from_env
+from tests.conftest import ADMIN_TOKEN, set_provider_credential_from_env
+
+
+def test_post_benchmark_sin_admin_token_da_401(client):
+    resp = client.post("/benchmark", json={})
+    assert resp.status_code == 401
+
+
+def test_post_benchmark_con_admin_token_funciona(client):
+    resp = client.post("/benchmark", json={}, headers={"X-Admin-Token": ADMIN_TOKEN})
+    assert resp.status_code == 200
+    assert resp.json()["providers_evaluados"] == []
 
 
 def test_sin_ningun_proveedor_configurado_todos_quedan_omitidos():

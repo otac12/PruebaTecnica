@@ -31,12 +31,27 @@ def _clean_db():
         conn.execute("DELETE FROM extractions")
         conn.execute("DELETE FROM provider_credentials")
         conn.execute("DELETE FROM prompts")
+        conn.execute("DELETE FROM client_keys")
     yield
 
 
 @pytest.fixture()
 def client():
     return TestClient(fastapi_app)
+
+
+@pytest.fixture()
+def client_api_key():
+    """Crea un cliente de prueba y devuelve su API key en claro (solo se puede
+    obtener una vez, igual que en el endpoint real)."""
+    from app.services import client_service
+
+    return client_service.create_client("cliente-de-prueba")
+
+
+@pytest.fixture()
+def client_headers(client_api_key):
+    return {"X-Client-Key": client_api_key}
 
 
 def set_provider_credential_from_env(provider_name: str, env_var: str) -> bool:

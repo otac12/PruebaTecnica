@@ -9,6 +9,7 @@ from app.config import DB_PATH
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS extractions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente TEXT,
     proveedor_ia TEXT NOT NULL,
     prompt_version TEXT NOT NULL,
     modelo_usado TEXT,
@@ -34,6 +35,13 @@ CREATE TABLE IF NOT EXISTS prompts (
     version TEXT PRIMARY KEY,
     contenido TEXT NOT NULL,
     actualizado_en TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS client_keys (
+    key_hash TEXT PRIMARY KEY,
+    cliente TEXT NOT NULL,
+    activo INTEGER NOT NULL DEFAULT 1,
+    creado_en TEXT NOT NULL
 );
 """
 
@@ -77,17 +85,19 @@ def insert_extraction(
     modelo_usado: str | None = None,
     max_tokens_usado: int | None = None,
     temperature_usada: float | None = None,
+    cliente: str | None = None,
 ) -> int:
     with db_session() as conn:
         cur = conn.execute(
             """
             INSERT INTO extractions (
-                proveedor_ia, prompt_version, modelo_usado, max_tokens_usado, temperature_usada,
+                cliente, proveedor_ia, prompt_version, modelo_usado, max_tokens_usado, temperature_usada,
                 estado, razones, data,
                 tokens_entrada, tokens_salida, costo_estimado_usd, tiempo_segundos, creado_en
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
+                cliente,
                 proveedor_ia,
                 prompt_version,
                 modelo_usado,
@@ -119,9 +129,14 @@ def get_extraction(extraction_id: int) -> dict | None:
         return item
 
 
-def list_extractions() -> list[dict]:
+def list_extractions(cliente: str | None = None) -> list[dict]:
     with db_session() as conn:
-        rows = conn.execute("SELECT * FROM extractions ORDER BY id DESC").fetchall()
+        if cliente is not None:
+            rows = conn.execute(
+                "SELECT * FROM extractions WHERE cliente = ? ORDER BY id DESC", (cliente,)
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM extractions ORDER BY id DESC").fetchall()
         result = []
         for row in rows:
             item = dict(row)
@@ -192,3 +207,39 @@ def list_prompt_override_versions() -> set[str]:
     with db_session() as conn:
         rows = conn.execute("SELECT version FROM prompts").fetchall()
         return {row["version"] for row in rows}
+
+
+def insert_client_key(key_hash: str, cliente: str) -> None:
+    with db_session() as conn:
+        conn.execute(
+            "INSERT INTO client_keys (key_hash, cliente, activo, creado_en) VALUES (?, ?, 1, ?)",
+            (key_hash, cliente, _now()),
+        )
+
+
+def get_active_client_by_key_hash(key_hash: str) -> str | None:
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT cliente FROM client_keys WHERE key_hash = ? AND activo = 1",
+            (key_hash,),
+        ).fetchone()
+        return row["cliente"] if row else None
+
+
+def list_clients() -> list[dict]:
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT cliente, MIN(creado_en) AS creado_en, MAX(activo) AS activo
+            FROM client_keys GROUP BY cliente ORDER BY creado_en DESC
+            """
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def revoke_client(cliente: str) -> int:
+    with db_session() as conn:
+        cur = conn.execute(
+            "UPDATE client_keys SET activo = 0 WHERE cliente = ? AND activo = 1", (cliente,)
+        )
+        return cur.rowcount
