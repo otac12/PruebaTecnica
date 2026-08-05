@@ -1,0 +1,3 @@
+Extrae de este recibo/factura: proveedor, folio, fecha (AAAA-MM-DD), total (número),
+conceptos (descripcion, cantidad, subtotal). Si un campo no es legible, null. No calcules
+ni corrijas nada, reporta los valores tal como aparecen impresos. Responde solo la estructura pedida.

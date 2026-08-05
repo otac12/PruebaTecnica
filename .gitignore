@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secretos locales — nunca se commitean
+.env
+
+# Base de datos local (se regenera con check_setup.py / al arrancar el servicio)
+data/

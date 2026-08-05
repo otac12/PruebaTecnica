@@ -1,0 +1,13 @@
+fastapi==0.115.14
+uvicorn[standard]==0.34.3
+pydantic==2.13.4
+cryptography==44.0.3
+langchain==0.3.30
+langchain-core==0.3.86
+langchain-anthropic==0.3.22
+langchain-openai==0.3.35
+langchain-google-genai==2.1.12
+httpx==0.28.1
+tenacity==9.1.4
+python-multipart==0.0.32
+Pillow==11.1.0

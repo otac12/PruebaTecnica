@@ -1,0 +1,213 @@
+# Microservicio de Extracción de Recibos con IA
+
+Recibe recibos/facturas (PDF o imagen), extrae datos estructurados usando un LLM
+(Anthropic, OpenAI o Google Gemini, intercambiables), valida que el resultado sea
+consistente antes de darlo por bueno, persiste el historial en SQLite y lo expone
+por una API. Incluye además un endpoint de "laboratorio" para comparar proveedores
+y versiones de prompt en tokens, costo y tiempo.
+
+## Requisitos previos
+
+- Python 3.11 o superior (desarrollado y probado con 3.13.14, ver `.python-version`).
+- Una API key de al menos un proveedor de IA soportado (Anthropic, OpenAI o Google) para
+  poder probar `/extract` y `/benchmark` de verdad. Sin ninguna, el servicio igual
+  levanta y responde, pero cualquier extracción queda marcada como `error: credencial
+  no configurada` — ver "Honestidad y límites" abajo.
+
+## Instalación
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate   |   Unix: source .venv/bin/activate
+pip install -r requirements-dev.txt   # incluye requirements.txt + pytest
+
+cp .env.example .env
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# pega el resultado como APP_MASTER_KEY en .env
+# pon cualquier cadena larga y aleatoria como ADMIN_TOKEN en .env
+
+python -m scripts.check_setup
+# debe reportar [OK] en todo antes de continuar; si falta algo, te dice exactamente qué
+```
+
+Levantar el servicio:
+
+```bash
+uvicorn app.main:app --reload
+```
+
+## Configurar credenciales de IA (sin `.env` en texto plano)
+
+Por seguridad, las API keys de los proveedores **no se guardan en variables de
+entorno**. Se configuran ya con el servicio corriendo, vía un endpoint protegido
+que las cifra (Fernet, con `APP_MASTER_KEY`) antes de guardarlas en SQLite.
+
+**No hace falta decir de qué proveedor es la key** — se auto-detecta por su
+formato (`sk-ant-...` → Anthropic, `AIza...` → Google, `sk-proj-`/`sk-svcacct-`/
+`sk-...` → OpenAI):
+
+```bash
+curl -X POST http://localhost:8000/credentials \
+  -H "X-Admin-Token: <tu ADMIN_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"api_key": "sk-ant-..."}'
+# {"provider":"anthropic","auto_detectado":true}
+
+curl http://localhost:8000/credentials
+# [{"provider":"anthropic","configurado":true}, {"provider":"openai","configurado":false}, ...]
+```
+
+Si el formato no se reconoce, el endpoint responde `400` pidiendo que mandes
+`provider` explícitamente (`{"api_key": "...", "provider": "openai"}`).
+`GET /credentials` nunca regresa la key, solo si está configurada o no.
+
+## Variables de entorno
+
+| Variable | Obligatoria | Propósito |
+|---|---|---|
+| `APP_MASTER_KEY` | Sí | Clave Fernet para cifrar/descifrar las API keys guardadas en SQLite. |
+| `ADMIN_TOKEN` | Sí | Token requerido en `X-Admin-Token` para tocar `POST /credentials`. |
+| `LLM_TIMEOUT_SECONDS` | No (default 30) | Timeout por llamada al proveedor de IA. |
+| `LLM_MAX_RETRIES` | No (default 2) | Reintentos ante error/timeout transitorio del proveedor. |
+| `MAX_DOCUMENT_BYTES` | No (default 10 MB) | Límite de tamaño de documento aceptado (archivo o URL). |
+| `URL_FETCH_TIMEOUT_SECONDS` | No (default 10) | Timeout al descargar un documento desde `url`. |
+| `ANTHROPIC_MODEL` / `OPENAI_MODEL` / `GOOGLE_MODEL` | No | Modelo por proveedor (tiene default; se puede sobreescribir por request con `model`). |
+| `DEFAULT_PROMPT_VERSION` | No (default `v1`) | Versión de prompt usada si no se especifica una. |
+| `LLM_MAX_TOKENS` | No (default 1024) | Tope de tokens de salida por defecto (override por request con `max_tokens`). |
+| `LLM_TEMPERATURE` | No (default 0) | Temperatura por defecto (override por request con `temperature`). |
+
+## Endpoints
+
+- `POST /extract` — multipart/form-data con **uno** de `file` (archivo) o `url` (string),
+  más `provider` (`anthropic`/`openai`/`google`, default `anthropic`) y, opcionales:
+  `prompt_version` (`v1`/`v2`/`v3`/cualquier versión personalizada), `model` (override del
+  modelo específico del proveedor, ej. `gpt-4o-mini`), `max_tokens` y `temperature`.
+  Devuelve el JSON estructurado, el estado (`ok`/`revisar`/`error`), qué modelo/tokens/
+  temperatura se usó, tokens consumidos, costo estimado y tiempo.
+- `GET /extractions` — lista todo lo procesado con su estado y los parámetros usados.
+- `POST /credentials` / `GET /credentials` — configurar y consultar credenciales (ver arriba).
+- `GET /prompts` — lista todas las versiones de prompt disponibles (de archivo y
+  personalizadas), con su contenido completo.
+- `POST /prompts` (requiere `X-Admin-Token`) — crea o edita una versión de prompt:
+  `{"version": "v2", "contenido": "..."}`. Un override en base de datos tiene prioridad
+  sobre el archivo — no hace falta redeploy ni tocar código para probar un prompt nuevo.
+  También puedes registrar una versión completamente nueva (ej. `"v4-experimental"`) que
+  no exista como archivo.
+- `DELETE /prompts/{version}` (requiere `X-Admin-Token`) — borra el override y revierte
+  al contenido del archivo (si existe uno con ese nombre).
+- `POST /benchmark` — body opcional:
+  ```json
+  {"providers": ["openai"], "prompt_version": "v3", "max_tokens": 300, "temperature": 0,
+   "modelos": {"openai": "gpt-4o-mini"}}
+  ```
+  Corre un set fijo de 2 recibos sintéticos contra cada proveedor **con credencial
+  configurada**, con los parámetros de generación que le pases (o los defaults si no),
+  y reporta tokens, costo estimado, tiempo, modelo usado y tasa de `ok` por proveedor
+  y por documento; los proveedores sin credencial aparecen en `providers_omitidos` con
+  el motivo, nunca se omiten en silencio ni fallan la llamada completa.
+- `GET /health` — mismo chequeo que `scripts/check_setup.py`, en runtime.
+
+### Editar un prompt sin tocar archivos (ejemplo)
+
+```bash
+curl -X POST http://localhost:8000/prompts \
+  -H "X-Admin-Token: <tu ADMIN_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"version": "v3", "contenido": "Tu instrucción nueva aquí..."}'
+
+curl http://localhost:8000/extract \
+  -F "file=@recibo.png;type=image/png" \
+  -F "provider=openai" -F "prompt_version=v3" \
+  -F "model=gpt-4o-mini" -F "max_tokens=300" -F "temperature=0"
+```
+
+Ejemplo de extracción real:
+
+```bash
+curl -X POST http://localhost:8000/extract \
+  -F "file=@recibo.png;type=image/png" \
+  -F "provider=anthropic"
+```
+
+## Cómo correr los tests
+
+```bash
+pytest -v
+```
+
+**No hay mocks.** La lógica de negocio pura (`validation.py`) se prueba siempre,
+sin red. Las pruebas que llaman al LLM (`test_provider_connectivity.py`,
+partes de `test_extraction_service.py`, `test_api.py` y `test_benchmark.py`)
+hacen una llamada **real** al proveedor si encuentran su API key en el entorno
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY` — variables solo para
+testing, distintas de cómo se configuran credenciales en runtime vía
+`/credentials`); si no la encuentran, el test se marca `SKIPPED` con el mensaje
+"credencial no configurada", nunca simulan un resultado. En este entorno de
+desarrollo solo había disponible una key de Anthropic, así que los tests de
+OpenAI/Google se corrieron en modo skip — quedan listos para correr en cuanto
+haya credencial.
+
+## Decisiones de diseño
+
+1. **Proveedor de IA dinámico vía LangChain.** Una sola implementación
+   (`app/providers/langchain_provider.py`) sirve para Anthropic, OpenAI y Google:
+   usa `init_chat_model(...).with_structured_output(ExtraccionResult)` para forzar
+   JSON estructurado y content blocks multimodales estándar de `langchain-core`
+   (`type: image|file, source_type: base64`) para el documento. Cambiar de
+   proveedor es cambiar un string, no reescribir código.
+2. **Prompts versionados en archivos, editables en caliente vía API.** La base
+   (`app/prompts/extraccion_v1.txt`, `v2.txt`, `v3.txt`) vive en archivos, pero
+   `app/services/prompt_service.py` permite guardar un override en SQLite
+   (`POST /prompts`) que tiene prioridad sobre el archivo — se puede editar un
+   prompt existente o crear una versión totalmente nueva sin tocar código ni
+   redesplegar. `/extract` y `/benchmark` aceptan `prompt_version`, y además
+   `model`/`max_tokens`/`temperature` por request (con defaults configurables en
+   `app/config.py`), para poder comparar cómo cambian precisión, tokens y costo
+   al variar cualquiera de estos parámetros — todo queda persistido por
+   extracción (`modelo_usado`, `max_tokens_usado`, `temperature_usada`).
+3. **Validación de salida = lógica de negocio pura, sin LLM.** `validation.py`
+   verifica que `total == suma(conceptos)` (con tolerancia de redondeo), que
+   folio/fecha/proveedor/conceptos estén presentes y que la fecha sea parseable.
+   Cualquier inconsistencia marca `revisar`, nunca se da por bueno en silencio.
+4. **Credenciales cifradas, no en `.env`.** Se configuran vía `POST /credentials`
+   (protegido por `ADMIN_TOKEN`), se cifran con Fernet (`APP_MASTER_KEY`) antes de
+   persistir en SQLite, y se descifran solo en memoria al momento de llamar al LLM.
+   `GET /credentials` nunca expone el valor.
+5. **Errores/timeouts del proveedor no tumban el lote.** Cada documento se procesa
+   de forma aislada; un timeout o una respuesta no estructurada del LLM se reintenta
+   (backoff acotado) y, si persiste, se persiste como extracción con estado `error`
+   y el motivo — el request no truena.
+6. **`/benchmark` como "laboratorio".** Corre el mismo set fijo de documentos contra
+   cada proveedor configurado y reporta tokens/costo/tiempo/tasa de `ok`, para poder
+   explicar en la defensa qué influye en costo y calidad (elección de modelo, prompt,
+   proveedor).
+7. **`scripts/check_setup.py` / `GET /health`.** Antes de levantar el servicio (o en
+   caliente), reporta con detalle qué falta: versión de Python, dependencias, env vars,
+   prompts, permisos de escritura de la base de datos — para que instalar el proyecto
+   sea trazable en vez de fallar en silencio.
+
+## Qué NO alcanzó a hacer y por qué
+
+- **Extracción de PDFs multipágina real**: el flujo soporta PDFs como content block
+  `file`, pero no se validó extensivamente con PDFs de más de una página — el tiempo
+  se priorizó en validación, seguridad de credenciales y la comparación entre
+  proveedores, que es lo que pide el corazón de la rúbrica.
+- **Autenticación de `/extract` y `/extractions`**: solo `/credentials` está protegido
+  con `ADMIN_TOKEN`. En producción real, los endpoints de negocio también necesitarían
+  autenticación/autorización por cliente.
+- **Rate limiting / cuotas por costo**: no hay control de cuántos documentos puede
+  mandar un cliente ni límite de gasto en IA — importante antes de exponerlo fuera
+  de un entorno controlado.
+- **Procesamiento asíncrono / cola**: `/extract` procesa síncronamente un documento a
+  la vez; para 10,000+ documentos al mes hace falta una cola con workers (ver
+  `DEFINICION_DE_DONE.md`), no lo implementé en el take-home por alcance de tiempo.
+- **OpenAI y Google no se probaron con una llamada real** en este entorno (solo había
+  key de Anthropic disponible) — el código los soporta sin cambios, pero la prueba de
+  conectividad real quedó en `SKIPPED` para ambos.
+
+## Costos y latencia observados (laboratorio de benchmark)
+
+Correr `POST /benchmark` con Anthropic configurado, contra los 2 recibos sintéticos
+de `app/utils/sample_documents.py`, es la forma de obtener números reales de tokens,
+costo estimado y tiempo por documento — pégalos aquí después de correrlo con tus
+propias credenciales, ya que dependen del modelo y precio vigente al momento de la prueba.
