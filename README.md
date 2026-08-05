@@ -215,9 +215,9 @@ había disponibles y qué tests corrieron de verdad en cada corrida queda en
    (backoff acotado) y, si persiste, se persiste como extracción con estado `error`
    y el motivo — el request no truena.
 6. **`/benchmark` como "laboratorio".** Corre el mismo set fijo de documentos contra
-   cada proveedor configurado y reporta tokens/costo/tiempo/tasa de `ok`, para poder
-   explicar en la defensa qué influye en costo y calidad (elección de modelo, prompt,
-   proveedor).
+   cada proveedor configurado y reporta tokens/costo/tiempo/tasa de `ok`, para comparar
+   objetivamente qué influye en costo y calidad (elección de modelo, prompt, proveedor)
+   en vez de decidirlo a ojo.
 7. **`scripts/check_setup.py` / `GET /health`.** Antes de levantar el servicio (o en
    caliente), reporta con detalle qué falta: versión de Python, dependencias, env vars,
    prompts, permisos de escritura de la base de datos — para que instalar el proyecto
