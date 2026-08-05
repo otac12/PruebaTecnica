@@ -12,7 +12,7 @@ y versiones de prompt en tokens, costo y tiempo.
 - Una API key de al menos un proveedor de IA soportado (Anthropic, OpenAI o Google) para
   poder probar `/extract` y `/benchmark` de verdad. Sin ninguna, el servicio igual
   levanta y responde, pero cualquier extracción queda marcada como `error: credencial
-  no configurada` — ver "Honestidad y límites" abajo.
+  no configurada` — ver "Qué NO alcanzó a hacer y por qué" abajo.
 
 ## Instalación
 
@@ -180,11 +180,9 @@ hacen una llamada **real** al proveedor si encuentran su API key en el entorno
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY` — variables solo para
 testing, distintas de cómo se configuran credenciales en runtime vía
 `/credentials`); si no la encuentran, el test se marca `SKIPPED` con el mensaje
-"credencial no configurada", nunca simulan un resultado. En este entorno de
-desarrollo solo se contó con una key de OpenAI, así que los tests de conectividad/
-extracción real con OpenAI corrieron y pasaron (`test_conectividad_real_con_proveedor
-[openai-OPENAI_API_KEY] PASSED`); los de Anthropic y Google quedaron en modo skip —
-quedan listos para correr en cuanto haya credencial.
+"credencial no configurada", nunca simulan un resultado. Qué credenciales
+había disponibles y qué tests corrieron de verdad en cada corrida queda en
+`PRUEBAS_DE_CAMPO.md`, no aquí.
 
 ## Decisiones de diseño
 
@@ -225,65 +223,10 @@ quedan listos para correr en cuanto haya credencial.
    prompts, permisos de escritura de la base de datos — para que instalar el proyecto
    sea trazable en vez de fallar en silencio.
 
-## Caso de prueba real: recibo CFE real, 2 páginas
-
-Se probó el flujo completo contra un recibo CFE real (no sintético), PDF de 2
-páginas, con dos tablas de montos distintas (una del Mercado Eléctrico
-Mayorista, informativa, y otra el desglose real a pagar) — exactamente el tipo
-de documento ambiguo que un dataset sintético no expone. Se documenta el
-proceso completo, no solo el resultado final, porque el camino tiene hallazgos
-reales:
-
-1. **Bug real encontrado y corregido**: el primer intento con OpenAI + PDF falló
-   con `Missing required parameter: 'file.file_id'`. Causa raíz: la API de Chat
-   Completions de OpenAI exige subir el archivo primero y referenciarlo por
-   `file_id`; no acepta el PDF embebido en base64 (`file_data`) como sí hacen
-   Anthropic y Google de forma nativa. Fix: activar `use_responses_api=True` en
-   `LangChainProvider` solo para el proveedor `openai` (`app/providers/langchain_provider.py`) —
-   la Responses API de OpenAI sí soporta `file_data` inline. Un solo flag,
-   ningún cambio de arquitectura.
-2. **Primer intento de extracción (prompt v1) — resultado `revisar`**: el modelo
-   mezcló datos de las dos tablas (tomó "Suministro" de la tabla informativa) y
-   omitió el IVA por completo. La suma de conceptos (70.03) no cuadró con el
-   total impreso (41.86). **Esto es la validación funcionando exactamente como
-   debe**: no era el documento el inconsistente, era la extracción — y el
-   sistema lo marcó para revisión en vez de darlo por bueno.
-3. **Iteración de prompt (v1 → v4)**, en 3 pasos, cada uno probado contra el
-   mismo PDF real vía `POST /prompts` (sin redeploy):
-   - Instrucción explícita de qué tabla usar y cuáles renglones son subtotales
-     (no sumables) → corrigió folio y el filtrado de tablas.
-   - Aclarar que "IVA 16%" es un concepto en pesos, no una tasa a ignorar →
-     corrigió el monto faltante.
-   - Aclarar que se extrae el valor, no la etiqueta que lo precede (el modelo
-     había devuelto `"fecha": "FECHA LÍMITE DE PAGO:17 ABR 26"` en vez de solo
-     `"17 ABR 26"`) → última inconsistencia resuelta.
-4. **Resultado final con `prompt_version=v4`**: `estado: "ok"`, cero razones de
-   revisión. `proveedor`, `folio` (`252090701451`, el "NO. DE SERVICIO" del
-   recibo, no un campo literal "folio"), `fecha` (`17 ABR 26`) y los 4 conceptos
-   reales (Cargo Fijo 33.54 + IVA 5.37 + DAP 2.18 + Diferencia por redondeo 0.77)
-   suman exactamente el total impreso (41.86).
-5. **Fix adicional encontrado en el camino**: `validation.py` no reconocía el
-   formato de fecha mexicano común en recibos (`17 ABR 26`, día-mes abreviado en
-   español-año) — se agregó soporte sin depender de `locale` del sistema
-   (frágil entre entornos), con sus propios tests (`test_fecha_formato_mexicano_*`
-   en `tests/test_validation.py`).
-6. **Costo real de un documento real vs. uno sintético**: el recibo real de 2
-   páginas costó ~2,900 tokens de entrada (vs. ~678 del recibo sintético de una
-   página) — los documentos reales, con ruido visual y más contenido, cuestan
-   sensiblemente más que el caso ideal usado en el resto de las pruebas.
-
-**Conclusión honesta**: la validación de salida demostró su valor con un caso
-real, no solo con datos de prueba fabricados a modo — detectó una extracción
-incorrecta contra un documento genuinamente ambiguo. Pero también expuso que
-`v1`/`v2`/`v3` (genéricos) no bastan para un formato real con estructura
-ambigua; hizo falta iterar el prompt específicamente contra ese formato. Eso
-es exactamente lo que el sistema de prompts editables (`/prompts`) está
-diseñado para permitir sin redeploy.
-
 ## Qué NO alcanzó a hacer y por qué
 
 - **Prompt v4 está afinado contra UN formato real (recibo CFE de baja tensión, 2
-  páginas)**: funcionó de punta a punta (ver caso de prueba abajo), pero las
+  páginas)**: funcionó de punta a punta (ver `PRUEBAS_DE_CAMPO.md`), pero las
   instrucciones específicas ("ignora la tabla del Mercado Eléctrico Mayorista",
   sinónimos de "folio") son conocimiento de ese formato particular. Un recibo CFE
   de otra tarifa, u otro proveedor de servicios totalmente distinto, probablemente
@@ -303,21 +246,10 @@ diseñado para permitir sin redeploy.
   credencial. OpenAI sí se validó end-to-end con llamadas reales (extracción simple,
   extracción con override de modelo/`max_tokens`/`temperature`, y `/benchmark`).
 
-## Costos y latencia observados (laboratorio de benchmark)
+## Pruebas de campo, bugs encontrados y benchmarks observados
 
-Números reales de `POST /benchmark` contra los 2 recibos sintéticos de
-`app/utils/sample_documents.py`, con OpenAI (única credencial disponible en este
-entorno):
-
-| Modelo | prompt | tokens entrada (total, 2 docs) | tokens salida | costo estimado | tiempo prom./doc |
-|---|---|---|---|---|---|
-| `gpt-4o` (default) | v1 | 1,356 | 132 | $0.0047 USD | ~1.58 s |
-| `gpt-4o-mini` | v3 (editado vía API) | 17,536 | 120 | $0.0450 USD | ~1.57 s |
-
-Dato no obvio para la defensa (B.1/B.4): con `gpt-4o-mini` el tokenizado de la
-misma imagen subió de ~678 a ~8,768 tokens de entrada por documento — el costo
-de visión no escala igual entre modelos de una misma familia, así que "modelo
-más barato por token" no siempre significa "extracción más barata" en la
-práctica. Estos números son con Anthropic/Google todavía sin probar en este
-entorno (ver "Qué NO alcanzó a hacer"); correr `/benchmark` con esas credenciales
-agregaría una fila más a esta tabla sin cambiar código.
+Este README describe la arquitectura y cómo usar el servicio. El registro de
+**qué se probó contra documentos/proveedores reales, qué falló, cómo se
+diagnosticó y se corrigió, y los números reales de costo/latencia observados**
+vive aparte, en [`PRUEBAS_DE_CAMPO.md`](PRUEBAS_DE_CAMPO.md) — para no mezclar
+documentación estable con la bitácora de una corrida específica.
