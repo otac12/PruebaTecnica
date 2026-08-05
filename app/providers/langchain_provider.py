@@ -40,12 +40,17 @@ class RespuestaNoEstructurada(RuntimeError):
 
 def _content_block(document_bytes: bytes, mime_type: str) -> dict:
     block_type = "image" if mime_type.startswith("image/") else "file"
-    return {
+    block = {
         "type": block_type,
         "source_type": "base64",
         "data": base64.b64encode(document_bytes).decode("ascii"),
         "mime_type": mime_type,
     }
+    if block_type == "file":
+        # OpenAI recomienda mandar filename para blocks de archivo; sin esto emite un warning.
+        extension = mime_type.split("/")[-1] or "pdf"
+        block["filename"] = f"documento.{extension}"
+    return block
 
 
 class LangChainProvider(LLMProvider):
@@ -64,6 +69,14 @@ class LangChainProvider(LLMProvider):
         self.max_tokens = max_tokens if max_tokens is not None else DEFAULT_MAX_TOKENS
         self.temperature = temperature if temperature is not None else DEFAULT_TEMPERATURE
 
+        extra_kwargs = {}
+        if name == "openai":
+            # La API de Chat Completions de OpenAI exige subir el PDF y referenciarlo
+            # por file_id; no acepta el archivo embebido en base64 (file_data) como sí
+            # hacen Anthropic/Google. La Responses API de OpenAI sí soporta file_data
+            # inline, así que la activamos solo para este proveedor.
+            extra_kwargs["use_responses_api"] = True
+
         self._structured_chat = init_chat_model(
             self.model,
             model_provider=_MODEL_PROVIDER_MAP[name],
@@ -72,6 +85,7 @@ class LangChainProvider(LLMProvider):
             max_retries=0,  # los reintentos los controla este módulo (tenacity), no la librería
             max_tokens=self.max_tokens,
             temperature=self.temperature,
+            **extra_kwargs,
         ).with_structured_output(ExtraccionResult, include_raw=True)
 
     @retry(

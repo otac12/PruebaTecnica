@@ -21,6 +21,11 @@ esta lista.
 - [x] 60+ pruebas automatizadas (lógica pura + conectividad real gateada por credencial).
 - [x] Script de verificación de entorno (`check_setup.py`) y `GET /health`.
 - [x] README honesto sobre límites.
+- [x] Validado contra un PDF real de 2 páginas (recibo CFE, no sintético): encontró
+      y corrigió un bug real (OpenAI + PDF requiere Responses API, no Chat
+      Completions), y demostró la validación de salida atrapando una extracción
+      incorrecta real (mezcla de dos tablas del documento) — ver README, sección
+      "Caso de prueba real".
 
 ## Lo que FALTA para producción real
 

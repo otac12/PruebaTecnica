@@ -10,6 +10,12 @@ PROMPT_REGISTRY: dict[str, Path] = {
     # v3: variante minimalista, pensada para gastar menos tokens de entrada/salida
     # que v1/v2 — comparar su tasa de 'ok' contra las otras con /benchmark.
     "v3": _PROMPTS_DIR / "extraccion_v3.txt",
+    # v4: iterada contra un recibo CFE real de 2 páginas con dos tablas de montos
+    # (una regulatoria/informativa y otra el desglose real a pagar). Da instrucciones
+    # explícitas de qué tabla usar, qué renglones NO son conceptos sumables (subtotales),
+    # que el IVA sí es un concepto aunque se muestre con un %, sinónimos de "folio", y
+    # que no se incluya la etiqueta junto con el valor. Ver README para el caso de prueba.
+    "v4": _PROMPTS_DIR / "extraccion_v4.txt",
 }
 
 

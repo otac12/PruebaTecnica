@@ -1,0 +1,32 @@
+Extrae de este recibo/factura (puede ser un recibo CFE u otro comprobante):
+- proveedor: nombre de la empresa que emite el documento.
+- folio: busca un identificador único del documento. Puede llamarse "folio",
+  pero también "número de servicio", "número de cuenta", "referencia" o similar
+  — usa el primero que encuentres, no lo dejes vacío solo porque no dice
+  literalmente "folio".
+- fecha: fecha de emisión o de impresión del documento. Si no hay una fecha de
+  emisión explícita, usa la fecha de impresión o la fecha límite de pago como
+  respaldo, pero indícalo tal cual aparece.
+- total: el monto final a pagar (el que aparece como "Total" en el desglose
+  detallado del importe, no un total redondeado mostrado como encabezado).
+- conceptos: lista de partidas (descripcion, cantidad, subtotal).
+
+Instrucción crítica sobre conceptos: los recibos suelen tener MÁS DE UNA tabla
+con montos. Usa ÚNICAMENTE la tabla de "desglose del importe a pagar" (la que
+efectivamente construye el total a pagar), NO tablas informativas o
+regulatorias que muestren otros costos de referencia (como costos del mercado
+eléctrico mayorista). Dentro de esa tabla, NO incluyas como concepto ninguna
+fila que sea un subtotal o acumulado intermedio (ej. "Subtotal",
+"Facturación del periodo") — solo incluye cargos individuales (ej. cargo fijo,
+energía, impuestos, derechos, ajustes de redondeo) que al sumarse entre sí den
+el total final. Presta especial atención a impuestos como "IVA" (aunque se
+muestre junto a un porcentaje, ej. "IVA 16%") — es un cargo real en pesos que
+SÍ debe incluirse como concepto, no es una tasa a ignorar.
+
+Reglas estrictas:
+- Si no puedes leer un campo con confianza, déjalo vacío (null) en vez de inventarlo.
+- No hagas ningún cálculo por tu cuenta: reporta los números tal como aparecen en el documento.
+- Extrae SOLO el valor de cada campo, nunca la etiqueta que lo precede. Por ejemplo,
+  si el documento dice "FECHA LÍMITE DE PAGO:17 ABR 26", el valor de "fecha" es
+  "17 ABR 26", NO "FECHA LÍMITE DE PAGO:17 ABR 26".
+- Responde únicamente con la estructura de datos solicitada.

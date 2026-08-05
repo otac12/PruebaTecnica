@@ -54,3 +54,27 @@ def test_diferencia_de_centavos_por_redondeo_no_marca_revisar():
     estado, razones = validar(resultado)
     assert estado == EstadoExtraccion.OK
     assert razones == []
+
+
+def test_fecha_formato_mexicano_dia_mes_abreviado_anio_2_digitos():
+    resultado = _resultado_consistente()
+    resultado.fecha = "17 ABR 26"
+    estado, razones = validar(resultado)
+    assert estado == EstadoExtraccion.OK
+    assert razones == []
+
+
+def test_fecha_formato_mexicano_anio_4_digitos():
+    resultado = _resultado_consistente()
+    resultado.fecha = "17 ABR 2026"
+    estado, razones = validar(resultado)
+    assert estado == EstadoExtraccion.OK
+    assert razones == []
+
+
+def test_fecha_formato_mexicano_mes_invalido_da_revisar():
+    resultado = _resultado_consistente()
+    resultado.fecha = "17 XYZ 26"
+    estado, razones = validar(resultado)
+    assert estado == EstadoExtraccion.REVISAR
+    assert any("formato reconocible" in r for r in razones)

@@ -10,6 +10,11 @@ from app.models import EstadoExtraccion, ExtraccionResult
 
 TOLERANCIA_REDONDEO = 0.01
 
+_MESES_ES = {
+    "ENE": "01", "FEB": "02", "MAR": "03", "ABR": "04", "MAY": "05", "JUN": "06",
+    "JUL": "07", "AGO": "08", "SEP": "09", "OCT": "10", "NOV": "11", "DIC": "12",
+}
+
 
 def _fecha_parseable(fecha: str | None) -> bool:
     if not fecha:
@@ -20,6 +25,22 @@ def _fecha_parseable(fecha: str | None) -> bool:
             return True
         except ValueError:
             continue
+
+    # Formato mexicano común en recibos (ej. CFE): "17 ABR 26" / "17 ABR 2026".
+    # Se traduce el mes en español a número en vez de depender de locale (frágil,
+    # no thread-safe entre procesos que corren en distintos idiomas de sistema).
+    partes = fecha.strip().upper().split()
+    if len(partes) == 3:
+        dia, mes_abrev, anio = partes
+        mes = _MESES_ES.get(mes_abrev[:3])
+        if mes and dia.isdigit() and anio.isdigit():
+            anio_normalizado = anio if len(anio) == 4 else f"20{anio}" if len(anio) == 2 else None
+            if anio_normalizado:
+                try:
+                    datetime.strptime(f"{anio_normalizado}-{mes}-{dia.zfill(2)}", "%Y-%m-%d")
+                    return True
+                except ValueError:
+                    return False
     return False
 
 
