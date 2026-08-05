@@ -126,7 +126,7 @@ Ejemplo de extracción real:
 ```bash
 curl -X POST http://localhost:8000/extract \
   -F "file=@recibo.png;type=image/png" \
-  -F "provider=anthropic"
+  -F "provider=openai"
 ```
 
 ## Cómo correr los tests
@@ -143,9 +143,10 @@ hacen una llamada **real** al proveedor si encuentran su API key en el entorno
 testing, distintas de cómo se configuran credenciales en runtime vía
 `/credentials`); si no la encuentran, el test se marca `SKIPPED` con el mensaje
 "credencial no configurada", nunca simulan un resultado. En este entorno de
-desarrollo solo había disponible una key de Anthropic, así que los tests de
-OpenAI/Google se corrieron en modo skip — quedan listos para correr en cuanto
-haya credencial.
+desarrollo solo se contó con una key de OpenAI, así que los tests de conectividad/
+extracción real con OpenAI corrieron y pasaron (`test_conectividad_real_con_proveedor
+[openai-OPENAI_API_KEY] PASSED`); los de Anthropic y Google quedaron en modo skip —
+quedan listos para correr en cuanto haya credencial.
 
 ## Decisiones de diseño
 
@@ -201,13 +202,27 @@ haya credencial.
 - **Procesamiento asíncrono / cola**: `/extract` procesa síncronamente un documento a
   la vez; para 10,000+ documentos al mes hace falta una cola con workers (ver
   `DEFINICION_DE_DONE.md`), no lo implementé en el take-home por alcance de tiempo.
-- **OpenAI y Google no se probaron con una llamada real** en este entorno (solo había
-  key de Anthropic disponible) — el código los soporta sin cambios, pero la prueba de
-  conectividad real quedó en `SKIPPED` para ambos.
+- **Anthropic y Google no se probaron con una llamada real** en este entorno (solo se
+  contó con una key de OpenAI) — el código los soporta sin cambios de código, solo
+  configuración, pero su prueba de conectividad real quedó en `SKIPPED` por falta de
+  credencial. OpenAI sí se validó end-to-end con llamadas reales (extracción simple,
+  extracción con override de modelo/`max_tokens`/`temperature`, y `/benchmark`).
 
 ## Costos y latencia observados (laboratorio de benchmark)
 
-Correr `POST /benchmark` con Anthropic configurado, contra los 2 recibos sintéticos
-de `app/utils/sample_documents.py`, es la forma de obtener números reales de tokens,
-costo estimado y tiempo por documento — pégalos aquí después de correrlo con tus
-propias credenciales, ya que dependen del modelo y precio vigente al momento de la prueba.
+Números reales de `POST /benchmark` contra los 2 recibos sintéticos de
+`app/utils/sample_documents.py`, con OpenAI (única credencial disponible en este
+entorno):
+
+| Modelo | prompt | tokens entrada (total, 2 docs) | tokens salida | costo estimado | tiempo prom./doc |
+|---|---|---|---|---|---|
+| `gpt-4o` (default) | v1 | 1,356 | 132 | $0.0047 USD | ~1.58 s |
+| `gpt-4o-mini` | v3 (editado vía API) | 17,536 | 120 | $0.0450 USD | ~1.57 s |
+
+Dato no obvio para la defensa (B.1/B.4): con `gpt-4o-mini` el tokenizado de la
+misma imagen subió de ~678 a ~8,768 tokens de entrada por documento — el costo
+de visión no escala igual entre modelos de una misma familia, así que "modelo
+más barato por token" no siempre significa "extracción más barata" en la
+práctica. Estos números son con Anthropic/Google todavía sin probar en este
+entorno (ver "Qué NO alcanzó a hacer"); correr `/benchmark` con esas credenciales
+agregaría una fila más a esta tabla sin cambiar código.
